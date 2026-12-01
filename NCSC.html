@@ -37,6 +37,10 @@
             justify-content: space-between;
             align-items: center;
         }
+        .divider {
+            margin: 20px 0;
+            border-top: 1px solid #eee;
+        }
         label {
             font-weight: bold;
             color: #555;
@@ -64,15 +68,38 @@
             padding-top: 20px;
         }
         .result-group {
-            margin-bottom: 5px;
+            margin-bottom: 12px;
             display: flex;
             justify-content: space-between;
             align-items: center;
+            padding: 4px 8px;
+            border-radius: 6px;
+            transition: background-color 0.2s ease;
+        }
+        .result-group:last-child {
+            margin-bottom: 0;
         }
         .result-value {
             font-weight: bold;
             font-size: 16px;
             color: #007bff;
+        }
+        /* 엑셀 B15 조건부 서식(연녹색 강조) 반영 */
+        .result-group.highlight-30f {
+            background-color: #e2efda;
+        }
+        .result-group.highlight-30f .result-value {
+            color: #2e7d32;
+        }
+        .base-frame-info {
+            text-align: right;
+            font-size: 13px;
+            font-weight: bold;
+            color: #666;
+            margin-bottom: 12px;
+            background-color: #f8f9fa;
+            padding: 8px 12px;
+            border-radius: 6px;
         }
     </style>
 </head>
@@ -81,6 +108,7 @@
 <div class="calculator-container">
     <h2>니케 차속 계산기</h2>
 
+    <!-- 오버로드 장비 (B3:B6) -->
     <div class="input-group">
         <label for="head">머리 (오버로드)</label>
         <select id="head" class="part-select"></select>
@@ -101,16 +129,44 @@
         <select id="legs" class="part-select"></select>
     </div>
 
+    <div class="divider"></div>
+
+    <!-- 차속 큐브 (B8) & 차지 시간 (B12) -->
+    <div class="input-group">
+        <label for="cube">차속 큐브</label>
+        <select id="cube"></select>
+    </div>
+
+    <div class="input-group">
+        <label for="charge-time">차지 시간 (sec)</label>
+        <select id="charge-time"></select>
+    </div>
+
+    <!-- 계산 결과 영역 (B10, A13, B14, A15, B15) -->
     <div class="result-section">
         <div class="result-group">
-            <label>최종 차지 속도</label>
-            <span id="result" class="result-value">0%</span>
+            <label>차속 합계</label>
+            <span id="total-speed" class="result-value">0%</span>
+        </div>
+
+        <div class="divider"></div>
+
+        <div id="base-frame" class="base-frame-info">기본 60F / 30F</div>
+
+        <div class="result-group">
+            <label>60F</label>
+            <span id="frame-60" class="result-value">0F</span>
+        </div>
+
+        <div id="group-30" class="result-group">
+            <label id="label-30">30F</label>
+            <span id="frame-30" class="result-value">0F</span>
         </div>
     </div>
 </div>
 
 <script>
-    // 엑셀 데이터 유효성 검사(B4:B7) 드롭다운 옵션 목록
+    // 엑셀 B3:B6 오버로드 옵션 목록
     const CHARGE_SPEED_OPTIONS = [
         { label: '없음', value: 0 },
         { label: '1.98%', value: 1.98 },
@@ -130,43 +186,111 @@
         { label: '6.09%', value: 6.09 }
     ];
 
-    const selects = document.querySelectorAll('.part-select');
-    const resultEl = document.getElementById('result');
+    // 엑셀 B8 차속 큐브 옵션 목록
+    const CUBE_OPTIONS = [
+        { label: '없음', value: 0 },
+        { label: '1.06%', value: 1.06 },
+        { label: '1.59%', value: 1.59 },
+        { label: '2.12%', value: 2.12 }
+    ];
 
-    // 셀렉트 박스 옵션 채우기
-    selects.forEach((select) => {
-        CHARGE_SPEED_OPTIONS.forEach((opt) => {
+    // 엑셀 B12 차지 시간 옵션 목록
+    const CHARGE_TIME_OPTIONS = [
+        { label: '1.0초', value: 1.0 },
+        { label: '0.3초', value: 0.3 },
+        { label: '1.5초', value: 1.5 },
+        { label: '2.0초', value: 2.0 }
+    ];
+
+    const partSelects = document.querySelectorAll('.part-select');
+    const cubeSelect = document.getElementById('cube');
+    const chargeTimeSelect = document.getElementById('charge-time');
+
+    const totalSpeedEl = document.getElementById('total-speed');
+    const baseFrameEl = document.getElementById('base-frame');
+    const frame60El = document.getElementById('frame-60');
+    const group30El = document.getElementById('group-30');
+    const label30El = document.getElementById('label-30');
+    const frame30El = document.getElementById('frame-30');
+
+    // 셀렉트 박스 옵션 채우기 헬퍼 함수
+    function populateSelect(selectEl, options, defaultValue = null) {
+        options.forEach((opt) => {
             const optionEl = document.createElement('option');
             optionEl.value = opt.value;
             optionEl.textContent = opt.label;
-            select.appendChild(optionEl);
+            if (defaultValue !== null && opt.value === defaultValue) {
+                optionEl.selected = true;
+            }
+            selectEl.appendChild(optionEl);
         });
-        select.addEventListener('change', calculateChargeSpeed);
-    });
+        selectEl.addEventListener('change', calculate);
+    }
+
+    // 기본값 없이 초기화 ('없음' 및 첫 번째 차지 시간 옵션 적용)
+    populateSelect(document.getElementById('head'), CHARGE_SPEED_OPTIONS);
+    populateSelect(document.getElementById('chest'), CHARGE_SPEED_OPTIONS);
+    populateSelect(document.getElementById('gloves'), CHARGE_SPEED_OPTIONS);
+    populateSelect(document.getElementById('legs'), CHARGE_SPEED_OPTIONS);
+    populateSelect(cubeSelect, CUBE_OPTIONS);
+    populateSelect(chargeTimeSelect, CHARGE_TIME_OPTIONS);
 
     // 엑셀 ROUND(x, 0)와 동일한 양수 사사오입 함수
     function excelRound(num) {
         return Math.floor(num + 0.5 + 1e-10);
     }
 
-    // 엑셀 B9 수식: =SUM(ROUND(UNIQUE($B$4:$B$7)*COUNTIF($B$4:$B$7,UNIQUE($B$4:$B$7)),0))&"%"
-    function calculateChargeSpeed() {
+    function calculate() {
+        // 1. 오버로드 부위별 동일 수치 합산 후 반올림 (UNIQUE * COUNTIF)
         const counts = new Map();
-
-        selects.forEach((select) => {
+        partSelects.forEach((select) => {
             const val = parseFloat(select.value) || 0;
             if (val > 0) {
                 counts.set(val, (counts.get(val) || 0) + 1);
             }
         });
 
-        let total = 0;
+        let gearSum = 0;
         counts.forEach((count, uniqueVal) => {
-            total += excelRound(uniqueVal * count);
+            gearSum += excelRound(uniqueVal * count);
         });
 
-        resultEl.textContent = `${total}%`;
+        // 2. 차속 큐브 반올림: ROUND($B$8, 0)
+        const cubeVal = parseFloat(cubeSelect.value) || 0;
+        const cubeRounded = cubeVal > 0 ? excelRound(cubeVal) : 0;
+
+        // 3. 차속 합계 (B10)
+        const totalSpeed = gearSum + cubeRounded;
+        totalSpeedEl.textContent = `${totalSpeed}%`;
+
+        // 4. 기본 프레임 계산 (A13)
+        const chargeTime = parseFloat(chargeTimeSelect.value) || 1.0;
+        let base60F = 60;
+        if (chargeTime === 0.3) base60F = 18;
+        else if (chargeTime === 1.5) base60F = 90;
+        else if (chargeTime === 2.0) base60F = 120;
+        else base60F = 60;
+
+        const base30F = base60F / 2;
+        baseFrameEl.textContent = `기본 ${base60F}F / ${base30F}F`;
+
+        // 5. 60F 및 30F 계산 (B14, B15)
+        // B14: ROUND(기본60F * 차속합계 / 100, 0)
+        const f60 = excelRound((base60F * totalSpeed) / 100);
+        // B15: ROUND(B14 / 2, 0)
+        const f30 = excelRound(f60 / 2);
+
+        frame60El.textContent = `${f60}F`;
+        frame30El.textContent = `${f30}F`;
+
+        // 6. A15 라벨("30F ★") 및 B15 조건부 서식 적용: (ROUND(B14/2, 0) * 2) > B14
+        const isRoundedUp30F = (f30 * 2) > f60;
+        label30El.textContent = isRoundedUp30F ? '30F ★' : '30F';
+        group30El.classList.toggle('highlight-30f', isRoundedUp30F);
     }
+
+    // 초기 렌더링 시 1회 계산 실행
+    calculate();
 </script>
 
 </body>
